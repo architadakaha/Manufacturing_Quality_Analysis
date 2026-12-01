@@ -691,20 +691,49 @@ with tab4:
         include_lowest=True
     )
 
-    rate_data = (
-        condition_data.groupby(
-            range_column,
-            observed=False
-        )["Machine failure"]
-        .agg(["count", "sum", "mean"])
-        .reset_index()
-    )
+rate_data = (
+    condition_data.groupby(
+        range_column,
+        observed=False
+    )["Machine failure"]
+    .agg(["count", "sum", "mean"])
+    .reset_index()
+)
 
-    rate_data.columns = [
-        "Operating Range",
-        "Total Records",
-        "Total Failures",
-        "Failure Rate"
+rate_data.columns = [
+    "Operating Range",
+    "Total Records",
+    "Total Failures",
+    "Failure Rate"
+]
+
+rate_data["Operating Range"] = (
+    rate_data["Operating Range"].astype(str)
+)
+
+rate_data["Failure Rate"] = (
+    rate_data["Failure Rate"] * 100
+)
+
+fig = px.bar(
+    rate_data,
+    x="Operating Range",
+    y="Failure Rate",
+    color="Failure Rate",
+    text="Failure Rate",
+    title=f"Failure Rate by {condition}"
+)
+
+st.plotly_chart(
+    fig,
+    use_container_width=True
+)
+
+st.dataframe(
+    rate_data.round(2),
+    use_container_width=True
+)
+
     ]
 
     rate_data["Failure Rate"] *= 100

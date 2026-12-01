@@ -5,9 +5,9 @@ import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 
-# ============================================================
+# =========================================================
 # 1. PAGE CONFIGURATION
-# ============================================================
+# =========================================================
 
 st.set_page_config(
     page_title="Manufacturing Quality Analysis",
@@ -15,68 +15,63 @@ st.set_page_config(
     layout="wide"
 )
 
-# ============================================================
+# =========================================================
 # 2. CUSTOM CSS
-# ============================================================
+# =========================================================
 
 st.markdown("""
 <style>
-
 .main {
     background-color: #F4F7FB;
 }
-
 h1 {
     color: #17365D;
-    font-weight: bold;
 }
-
 h2, h3 {
     color: #24476B;
 }
-
 div[data-testid="stMetric"] {
     background-color: white;
-    padding: 16px;
+    padding: 15px;
     border-radius: 12px;
     border: 1px solid #DCE3ED;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.05);
 }
-
 </style>
 """, unsafe_allow_html=True)
 
-# ============================================================
-# 3. DASHBOARD HEADER
-# ============================================================
+
+# =========================================================
+# 3. HEADER
+# =========================================================
 
 st.title("🏭 Manufacturing Quality Analysis")
 
 st.subheader(
-    "Predictive Maintenance – Interactive Data Analysis Dashboard"
+    "Predictive Maintenance – Interactive Dashboard"
 )
 
-st.markdown("""
-Analyze manufacturing machine performance, operating conditions,
-product quality and machine failure patterns using interactive
-visualizations.
-""")
+st.write(
+    "Analyze manufacturing performance, machine failures, "
+    "operating parameters and product quality."
+)
 
 st.divider()
 
-# ============================================================
-# 4. DATASET UPLOAD
-# ============================================================
 
-st.sidebar.title("📂 Dataset Upload")
+# =========================================================
+# 4. DATASET UPLOAD
+# =========================================================
+
+st.sidebar.title("📂 Upload Dataset")
 
 uploaded_file = st.sidebar.file_uploader(
-    "Upload Manufacturing Dataset",
+    "Upload CSV or Excel File",
     type=["csv", "xlsx", "xls"]
 )
 
+
 @st.cache_data
-def load_uploaded_data(file_bytes, file_name):
+def load_data(file_bytes, file_name):
 
     import io
 
@@ -84,41 +79,38 @@ def load_uploaded_data(file_bytes, file_name):
 
     if file_name.lower().endswith(".csv"):
         data = pd.read_csv(file_buffer)
-
     else:
         data = pd.read_excel(file_buffer)
 
     return data
 
 
-if uploaded_file is not None:
-
-    try:
-        df = load_uploaded_data(
-            uploaded_file.getvalue(),
-            uploaded_file.name
-        )
-
-        st.sidebar.success("Dataset Uploaded Successfully!")
-
-    except Exception as e:
-
-        st.error(f"Unable to read file: {e}")
-        st.stop()
-
-else:
+if uploaded_file is None:
 
     st.info(
-        "Please upload your AI4I 2020 Predictive Maintenance "
-        "CSV or Excel dataset using the sidebar."
+        "Please upload your AI4I 2020 Predictive "
+        "Maintenance dataset from the sidebar."
     )
 
     st.stop()
 
 
-# ============================================================
+try:
+
+    df = load_data(
+        uploaded_file.getvalue(),
+        uploaded_file.name
+    )
+
+except Exception as e:
+
+    st.error(f"Error reading dataset: {e}")
+    st.stop()
+
+
+# =========================================================
 # 5. DATASET VALIDATION
-# ============================================================
+# =========================================================
 
 required_columns = [
     "Type",
@@ -143,16 +135,61 @@ missing_columns = [
 if missing_columns:
 
     st.error(
-        "Uploaded dataset is missing required columns: "
+        "Required columns missing: "
         + ", ".join(missing_columns)
     )
 
     st.stop()
 
 
-# ============================================================
+df = df.copy()
+
+df["Type"] = df["Type"].astype("string").str.strip()
+
+numeric_columns = [
+    "Air temperature",
+    "Process temperature",
+    "Rotational speed",
+    "Torque",
+    "Tool wear",
+    "Machine failure",
+    "TWF",
+    "HDF",
+    "PWF",
+    "OSF",
+    "RNF"
+]
+
+for col in numeric_columns:
+
+    df[col] = pd.to_numeric(
+        df[col],
+        errors="coerce"
+    )
+
+
+if df["Machine failure"].isna().any():
+
+    st.error(
+        "Machine failure column contains missing or "
+        "non-numeric values. Please check your dataset."
+    )
+
+    st.stop()
+
+
+if not df["Machine failure"].isin([0, 1]).all():
+
+    st.error(
+        "Machine failure must contain only 0 and 1."
+    )
+
+    st.stop()
+
+
+# =========================================================
 # 6. FEATURE ENGINEERING
-# ============================================================
+# =========================================================
 
 df["Temperature Difference"] = (
     df["Process temperature"] -
@@ -167,7 +204,7 @@ df["Estimated Power"] = (
 
 df["Tool Wear Category"] = pd.cut(
     df["Tool wear"],
-    bins=[-1, 50, 100, 150, 200, 260],
+    bins=[-np.inf, 50, 100, 150, 200, np.inf],
     labels=[
         "Very Low",
         "Low",
@@ -177,12 +214,19 @@ df["Tool Wear Category"] = pd.cut(
     ]
 )
 
-# ============================================================
+# Convert category to ordinary string
+# This helps prevent Plotly serialization issues.
+
+df["Tool Wear Category"] = (
+    df["Tool Wear Category"].astype("string")
+)
+
+
+# =========================================================
 # 7. SIDEBAR FILTERS
-# ============================================================
+# =========================================================
 
 st.sidebar.divider()
-
 st.sidebar.header("Dashboard Filters")
 
 product_options = ["All"] + sorted(
@@ -190,22 +234,14 @@ product_options = ["All"] + sorted(
 )
 
 selected_product = st.sidebar.selectbox(
-    "Select Product Type",
+    "Product Type",
     product_options
 )
 
-status_options = {
-    "All": "All",
-    "No Failure": 0,
-    "Machine Failure": 1
-}
-
 selected_status = st.sidebar.selectbox(
     "Machine Status",
-    list(status_options.keys())
+    ["All", "No Failure", "Machine Failure"]
 )
-
-# Apply filters
 
 filtered_df = df.copy()
 
@@ -215,23 +251,28 @@ if selected_product != "All":
         filtered_df["Type"] == selected_product
     ]
 
-if selected_status != "All":
+if selected_status == "No Failure":
 
     filtered_df = filtered_df[
-        filtered_df["Machine failure"] ==
-        status_options[selected_status]
+        filtered_df["Machine failure"] == 0
+    ]
+
+elif selected_status == "Machine Failure":
+
+    filtered_df = filtered_df[
+        filtered_df["Machine failure"] == 1
     ]
 
 
 if filtered_df.empty:
 
-    st.warning("No records available for selected filters.")
+    st.warning("No data available for selected filters.")
     st.stop()
 
 
-# ============================================================
-# 8. KPI CARDS
-# ============================================================
+# =========================================================
+# 8. KPI CALCULATIONS
+# =========================================================
 
 total_records = len(filtered_df)
 
@@ -247,59 +288,36 @@ failure_rate = (
     total_failures / total_records * 100
 )
 
-average_torque = filtered_df["Torque"].mean()
+avg_torque = filtered_df["Torque"].mean()
+avg_wear = filtered_df["Tool wear"].mean()
+avg_speed = filtered_df["Rotational speed"].mean()
 
-average_tool_wear = filtered_df["Tool wear"].mean()
 
-average_speed = filtered_df["Rotational speed"].mean()
+# =========================================================
+# 9. KPI CARDS
+# =========================================================
 
 st.header("📊 Manufacturing Overview")
 
 c1, c2, c3, c4 = st.columns(4)
 
-c1.metric(
-    "Total Records",
-    f"{total_records:,}"
-)
-
-c2.metric(
-    "Machine Failures",
-    f"{total_failures:,}"
-)
-
-c3.metric(
-    "Failure Rate",
-    f"{failure_rate:.2f}%"
-)
-
-c4.metric(
-    "Non-Failure Records",
-    f"{total_non_failures:,}"
-)
+c1.metric("Total Records", f"{total_records:,}")
+c2.metric("Machine Failures", f"{total_failures:,}")
+c3.metric("Failure Rate", f"{failure_rate:.2f}%")
+c4.metric("No Failure Records", f"{total_non_failures:,}")
 
 c1, c2, c3 = st.columns(3)
 
-c1.metric(
-    "Average Torque",
-    f"{average_torque:.2f} Nm"
-)
-
-c2.metric(
-    "Average Tool Wear",
-    f"{average_tool_wear:.2f}"
-)
-
-c3.metric(
-    "Average Rotational Speed",
-    f"{average_speed:.2f} RPM"
-)
+c1.metric("Average Torque", f"{avg_torque:.2f} Nm")
+c2.metric("Average Tool Wear", f"{avg_wear:.2f}")
+c3.metric("Average Speed", f"{avg_speed:.2f} RPM")
 
 st.divider()
 
 
-# ============================================================
-# 9. DASHBOARD TABS
-# ============================================================
+# =========================================================
+# 10. DASHBOARD TABS
+# =========================================================
 
 tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "Overview",
@@ -312,13 +330,13 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
 ])
 
 
-# ============================================================
+# =========================================================
 # TAB 1: OVERVIEW
-# ============================================================
+# =========================================================
 
 with tab1:
 
-    st.header("Manufacturing Performance Overview")
+    st.header("Manufacturing Performance")
 
     col1, col2 = st.columns(2)
 
@@ -340,7 +358,7 @@ with tab1:
             names="Machine Status",
             values="Records",
             hole=0.45,
-            title="Overall Machine Failure Distribution",
+            title="Machine Failure Distribution",
             color="Machine Status",
             color_discrete_map={
                 "No Failure": "#3498DB",
@@ -348,23 +366,16 @@ with tab1:
             }
         )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+        st.plotly_chart(fig, use_container_width=True)
 
     with col2:
 
         type_data = (
             filtered_df["Type"]
             .value_counts()
-            .reset_index()
+            .rename_axis("Product Type")
+            .reset_index(name="Records")
         )
-
-        type_data.columns = [
-            "Product Type",
-            "Records"
-        ]
 
         fig = px.bar(
             type_data,
@@ -375,14 +386,11 @@ with tab1:
             title="Product Type Distribution"
         )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+        st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("Descriptive Statistical Summary")
+    st.subheader("Descriptive Statistics")
 
-    numerical_columns = [
+    desc_columns = [
         "Air temperature",
         "Process temperature",
         "Rotational speed",
@@ -391,44 +399,33 @@ with tab1:
     ]
 
     st.dataframe(
-        filtered_df[numerical_columns].describe().round(2),
+        filtered_df[desc_columns].describe().round(2),
         use_container_width=True
     )
 
 
-# ============================================================
-# TAB 2: DATA QUALITY ANALYSIS
-# ============================================================
+# =========================================================
+# TAB 2: DATA QUALITY
+# =========================================================
 
 with tab2:
 
-    st.header("Data Quality and Preprocessing Analysis")
+    st.header("Data Quality Analysis")
 
-    col1, col2, col3 = st.columns(3)
+    c1, c2, c3 = st.columns(3)
 
-    col1.metric(
-        "Total Rows",
-        f"{len(df):,}"
+    c1.metric("Rows", f"{len(df):,}")
+    c2.metric("Columns", len(df.columns))
+    c3.metric("Duplicate Rows", int(df.duplicated().sum()))
+
+    st.subheader("Missing Values")
+
+    missing_data = (
+        df.isnull()
+        .sum()
+        .rename_axis("Column")
+        .reset_index(name="Missing Values")
     )
-
-    col2.metric(
-        "Total Columns",
-        len(df.columns)
-    )
-
-    col3.metric(
-        "Duplicate Rows",
-        f"{df.duplicated().sum():,}"
-    )
-
-    st.subheader("Missing Values Analysis")
-
-    missing_data = df.isnull().sum().reset_index()
-
-    missing_data.columns = [
-        "Column",
-        "Missing Values"
-    ]
 
     fig = px.bar(
         missing_data,
@@ -438,10 +435,7 @@ with tab2:
         title="Missing Values by Column"
     )
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
+    st.plotly_chart(fig, use_container_width=True)
 
     st.dataframe(
         missing_data,
@@ -451,7 +445,7 @@ with tab2:
     st.subheader("Data Types")
 
     dtype_data = pd.DataFrame({
-        "Column": df.columns,
+        "Column": df.columns.astype(str),
         "Data Type": df.dtypes.astype(str).values
     })
 
@@ -461,135 +455,135 @@ with tab2:
     )
 
 
-# ============================================================
+# =========================================================
 # TAB 3: EDA ANALYSIS
-# ============================================================
+# =========================================================
 
 with tab3:
 
     st.header("Exploratory Data Analysis")
 
-    st.subheader("Numerical Feature Distributions")
-
-    parameter = st.selectbox(
-        "Select Numerical Parameter",
-        [
-            "Air temperature",
-            "Process temperature",
-            "Rotational speed",
-            "Torque",
-            "Tool wear",
-            "Temperature Difference",
-            "Estimated Power"
-        ]
-    )
-
-    fig = px.histogram(
-        filtered_df,
-        x=parameter,
-        color="Machine failure",
-        marginal="box",
-        barmode="overlay",
-        opacity=0.7,
-        title=f"Distribution of {parameter}",
-        color_discrete_map={
-            0: "#3498DB",
-            1: "#E74C3C"
-        }
-    )
-
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
-
-    st.divider()
-
-    st.subheader("Operating Parameter Comparison")
-
-    parameter_list = [
+    parameters = [
         "Air temperature",
         "Process temperature",
         "Rotational speed",
         "Torque",
-        "Tool wear"
+        "Tool wear",
+        "Temperature Difference",
+        "Estimated Power"
     ]
 
-    fig = px.box(
-        filtered_df,
-        x="Machine failure",
-        y=parameter_list[0],
-        color="Machine failure",
-        title="Air Temperature by Machine Status",
-        color_discrete_map={
-            0: "#3498DB",
-            1: "#E74C3C"
-        }
+    st.subheader("Numerical Distribution")
+
+    selected_parameter = st.selectbox(
+        "Select Parameter",
+        parameters
     )
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
+    plot_data = filtered_df[
+        [selected_parameter, "Machine failure"]
+    ].dropna().copy()
+
+    plot_data["Machine Status"] = (
+        plot_data["Machine failure"]
+        .map({
+            0: "No Failure",
+            1: "Machine Failure"
+        })
     )
 
-    selected_box_parameter = st.selectbox(
-        "Select Parameter for Boxplot",
-        parameter_list,
+    fig = px.histogram(
+        plot_data,
+        x=selected_parameter,
+        color="Machine Status",
+        marginal="box",
+        barmode="overlay",
+        opacity=0.7,
+        title=f"Distribution of {selected_parameter}"
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.divider()
+
+    st.subheader("Box Plot Analysis")
+
+    box_parameter = st.selectbox(
+        "Select Parameter for Box Plot",
+        parameters,
         index=4
     )
 
     fig = px.box(
-        filtered_df,
-        x="Machine failure",
-        y=selected_box_parameter,
-        color="Machine failure",
-        title=f"{selected_box_parameter} by Machine Status",
-        color_discrete_map={
-            0: "#3498DB",
-            1: "#E74C3C"
-        }
+        plot_data if box_parameter == selected_parameter
+        else filtered_df.dropna(
+            subset=[box_parameter, "Machine failure"]
+        ).assign(
+            **{
+                "Machine Status": lambda x:
+                x["Machine failure"].map({
+                    0: "No Failure",
+                    1: "Machine Failure"
+                })
+            }
+        ),
+        x="Machine Status",
+        y=box_parameter,
+        color="Machine Status",
+        title=f"{box_parameter} by Machine Status"
     )
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
+    st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("Operating Condition Relationship")
+    st.divider()
 
-    x_axis = st.selectbox(
-        "Select X-axis",
-        parameter_list,
-        index=2
-    )
+    st.subheader("Scatter Plot Analysis")
 
-    y_axis = st.selectbox(
-        "Select Y-axis",
-        parameter_list,
-        index=3
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        x_axis = st.selectbox(
+            "X Axis",
+            parameters,
+            index=2
+        )
+
+    with col2:
+
+        y_axis = st.selectbox(
+            "Y Axis",
+            parameters,
+            index=3
+        )
+
+    scatter_data = filtered_df[
+        [x_axis, y_axis, "Machine failure"]
+    ].dropna().copy()
+
+    scatter_data["Machine Status"] = (
+        scatter_data["Machine failure"]
+        .map({
+            0: "No Failure",
+            1: "Machine Failure"
+        })
     )
 
     fig = px.scatter(
-        filtered_df,
+        scatter_data,
         x=x_axis,
         y=y_axis,
-        color="Machine failure",
+        color="Machine Status",
         title=f"{x_axis} vs {y_axis}",
-        color_discrete_map={
-            0: "#3498DB",
-            1: "#E74C3C"
-        }
+        opacity=0.7
     )
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
+    st.plotly_chart(fig, use_container_width=True)
 
 
-# ============================================================
+# =========================================================
 # TAB 4: FAILURE ANALYSIS
-# ============================================================
+# =========================================================
 
 with tab4:
 
@@ -606,13 +600,9 @@ with tab4:
     failure_data = (
         filtered_df[failure_columns]
         .sum()
-        .reset_index()
+        .rename_axis("Failure Type")
+        .reset_index(name="Count")
     )
-
-    failure_data.columns = [
-        "Failure Type",
-        "Count"
-    ]
 
     col1, col2 = st.columns(2)
 
@@ -627,10 +617,7 @@ with tab4:
             title="Failure Type Distribution"
         )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+        st.plotly_chart(fig, use_container_width=True)
 
     with col2:
 
@@ -639,17 +626,14 @@ with tab4:
             names="Failure Type",
             values="Count",
             hole=0.4,
-            title="Failure Type Contribution"
+            title="Failure Flag Distribution"
         )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+        st.plotly_chart(fig, use_container_width=True)
 
     st.info(
-        "Failure flags can overlap. Their sum is not the number "
-        "of unique machine failures."
+        "Failure flags may overlap. Their counts should not be "
+        "treated as unique machine failure records."
     )
 
     st.dataframe(
@@ -657,10 +641,12 @@ with tab4:
         use_container_width=True
     )
 
+    st.divider()
+
     st.subheader("Failure Rate by Operating Conditions")
 
     condition = st.selectbox(
-        "Select Operating Condition",
+        "Select Operating Parameter",
         [
             "Air temperature",
             "Process temperature",
@@ -670,104 +656,113 @@ with tab4:
         ]
     )
 
-    if condition == "Air temperature":
-        bins = [295, 298, 301, 304, 305]
-    elif condition == "Process temperature":
-        bins = [305, 308, 311, 314]
-    elif condition == "Rotational speed":
-        bins = [1100, 1400, 1700, 2000, 2900]
-    elif condition == "Torque":
-        bins = [0, 20, 40, 60, 80]
+    # Automatically generate safe numeric bins
+
+    condition_values = filtered_df[condition].dropna()
+
+    if condition_values.nunique() > 1:
+
+        bins = np.linspace(
+            condition_values.min(),
+            condition_values.max(),
+            6
+        )
+
+        bins = np.unique(bins)
+
+        if len(bins) > 1:
+
+            condition_data = filtered_df.dropna(
+                subset=[condition, "Machine failure"]
+            ).copy()
+
+            condition_data["Operating Range"] = pd.cut(
+                condition_data[condition],
+                bins=bins,
+                include_lowest=True
+            ).astype(str)
+
+            rate_data = (
+                condition_data.groupby(
+                    "Operating Range",
+                    observed=True
+                )["Machine failure"]
+                .agg(
+                    Total_Records="count",
+                    Total_Failures="sum",
+                    Failure_Rate="mean"
+                )
+                .reset_index()
+            )
+
+            rate_data["Failure Rate"] = (
+                rate_data["Failure_Rate"] * 100
+            )
+
+            # Remove intermediate column
+            rate_data = rate_data.drop(
+                columns=["Failure_Rate"]
+            )
+
+            # Ensure Plotly receives standard Python values
+            rate_data["Operating Range"] = (
+                rate_data["Operating Range"].astype(str)
+            )
+
+            rate_data["Total Records"] = (
+                rate_data["Total_Records"].astype(int)
+            )
+
+            rate_data["Total Failures"] = (
+                rate_data["Total_Failures"].astype(int)
+            )
+
+            rate_data["Failure Rate"] = (
+                rate_data["Failure Rate"].astype(float)
+            )
+
+            rate_data = rate_data.drop(
+                columns=["Total_Records", "Total_Failures"]
+            )
+
+            fig = px.bar(
+                rate_data,
+                x="Operating Range",
+                y="Failure Rate",
+                color="Failure Rate",
+                text="Failure Rate",
+                title=f"Failure Rate by {condition}"
+            )
+
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
+
+            st.dataframe(
+                rate_data.round(2),
+                use_container_width=True
+            )
+
+        else:
+
+            st.info("Not enough unique values to create ranges.")
+
     else:
-        bins = [0, 50, 100, 150, 200, 260]
 
-    range_column = "Selected Range"
-
-    condition_data = filtered_df.copy()
-
-    condition_data[range_column] = pd.cut(
-        condition_data[condition],
-        bins=bins,
-        include_lowest=True
-    )
-
-rate_data = (
-    condition_data.groupby(
-        range_column,
-        observed=False
-    )["Machine failure"]
-    .agg(["count", "sum", "mean"])
-    .reset_index()
-)
-
-rate_data.columns = [
-    "Operating Range",
-    "Total Records",
-    "Total Failures",
-    "Failure Rate"
-]
-
-rate_data["Operating Range"] = (
-    rate_data["Operating Range"].astype(str)
-)
-
-rate_data["Failure Rate"] = (
-    rate_data["Failure Rate"] * 100
-)
-
-fig = px.bar(
-    rate_data,
-    x="Operating Range",
-    y="Failure Rate",
-    color="Failure Rate",
-    text="Failure Rate",
-    title=f"Failure Rate by {condition}"
-)
-
-st.plotly_chart(
-    fig,
-    use_container_width=True
-)
-
-st.dataframe(
-    rate_data.round(2),
-    use_container_width=True
-)
-
-    ]
-
-    rate_data["Failure Rate"] *= 100
-
-    fig = px.bar(
-        rate_data,
-        x="Operating Range",
-        y="Failure Rate",
-        color="Failure Rate",
-        text="Failure Rate",
-        title=f"Failure Rate by {condition}"
-    )
-
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
-
-    st.dataframe(
-        rate_data.round(2),
-        use_container_width=True
-    )
+        st.info("Not enough variation in the selected parameter.")
 
 
-# ============================================================
+# =========================================================
 # TAB 5: PRODUCT ANALYSIS
-# ============================================================
+# =========================================================
 
 with tab5:
 
     st.header("Product Type Analysis")
 
     product_analysis = (
-        filtered_df.groupby("Type")
+        filtered_df.groupby("Type", observed=True)
         .agg(
             Total_Records=("Machine failure", "count"),
             Total_Failures=("Machine failure", "sum")
@@ -790,13 +785,10 @@ with tab5:
             y="Total_Records",
             color="Type",
             text="Total_Records",
-            title="Product Type Distribution"
+            title="Records by Product Type"
         )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+        st.plotly_chart(fig, use_container_width=True)
 
     with col2:
 
@@ -809,37 +801,25 @@ with tab5:
             title="Failure Rate by Product Type"
         )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+        st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("Product Type Failure Statistics")
+    st.subheader("Product Failure Statistics")
 
     st.dataframe(
         product_analysis.round(2),
         use_container_width=True
     )
 
+    st.divider()
+
     st.subheader("Tool Wear Category Analysis")
 
     wear_data = (
         filtered_df["Tool Wear Category"]
         .value_counts()
-        .reindex([
-            "Very Low",
-            "Low",
-            "Medium",
-            "High",
-            "Very High"
-        ])
-        .reset_index()
+        .rename_axis("Tool Wear Category")
+        .reset_index(name="Records")
     )
-
-    wear_data.columns = [
-        "Tool Wear Category",
-        "Records"
-    ]
 
     fig = px.bar(
         wear_data,
@@ -850,28 +830,37 @@ with tab5:
         title="Tool Wear Category Distribution"
     )
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
+    st.plotly_chart(fig, use_container_width=True)
 
 
-# ============================================================
+# =========================================================
 # TAB 6: CORRELATION ANALYSIS
-# ============================================================
+# =========================================================
 
 with tab6:
 
     st.header("Correlation Analysis")
 
-    numerical_df = filtered_df.select_dtypes(
-        include="number"
+    correlation_columns = [
+        "Air temperature",
+        "Process temperature",
+        "Rotational speed",
+        "Torque",
+        "Tool wear",
+        "Temperature Difference",
+        "Estimated Power",
+        "Machine failure"
+    ]
+
+    correlation = (
+        filtered_df[correlation_columns]
+        .corr()
     )
 
-    correlation = numerical_df.corr()
-
     fig = px.imshow(
-        correlation,
+        correlation.to_numpy(dtype=float),
+        x=correlation.columns.astype(str).tolist(),
+        y=correlation.index.astype(str).tolist(),
         text_auto=".2f",
         color_continuous_scale="RdBu_r",
         aspect="auto",
@@ -887,10 +876,7 @@ with tab6:
 
     corr_failure = (
         correlation["Machine failure"]
-        .drop(
-            ["Machine failure", "TWF", "HDF", "PWF", "OSF", "RNF"],
-            errors="ignore"
-        )
+        .drop("Machine failure")
         .sort_values()
         .reset_index()
     )
@@ -921,16 +907,16 @@ with tab6:
     )
 
 
-# ============================================================
+# =========================================================
 # TAB 7: DATA EXPLORER
-# ============================================================
+# =========================================================
 
 with tab7:
 
-    st.header("Manufacturing Dataset Explorer")
+    st.header("Dataset Explorer")
 
     st.write(
-        "Explore, inspect and download the uploaded dataset."
+        "View and download your uploaded manufacturing dataset."
     )
 
     st.metric(
@@ -944,13 +930,13 @@ with tab7:
         height=450
     )
 
-    csv_data = filtered_df.to_csv(
+    filtered_csv = filtered_df.to_csv(
         index=False
     ).encode("utf-8")
 
     st.download_button(
-        label="Download Filtered Dataset",
-        data=csv_data,
+        "⬇ Download Filtered Dataset",
+        data=filtered_csv,
         file_name="manufacturing_analysis.csv",
         mime="text/csv"
     )
@@ -960,54 +946,66 @@ with tab7:
     ).encode("utf-8")
 
     st.download_button(
-        label="Download Feature Engineered Dataset",
+        "⬇ Download Feature Engineered Dataset",
         data=full_csv,
         file_name="feature_engineered_dataset.csv",
         mime="text/csv"
     )
 
 
-# ============================================================
-# 10. EXECUTIVE SUMMARY
-# ============================================================
+# =========================================================
+# 11. EXECUTIVE SUMMARY
+# =========================================================
 
 st.divider()
 
 st.header("📋 Executive Summary")
 
-st.write(
-    f"Total uploaded records: **{len(df):,}**"
+original_failure_rate = (
+    df["Machine failure"].mean() * 100
 )
 
 st.write(
-    f"Total machine failures: **{int(df['Machine failure'].sum()):,}**"
+    f"**Total Dataset Records:** {len(df):,}"
 )
 
 st.write(
-    f"Overall machine failure rate: "
-    f"**{df['Machine failure'].mean() * 100:.2f}%**"
+    f"**Total Machine Failures:** "
+    f"{int(df['Machine failure'].sum()):,}"
 )
 
 st.write(
-    f"Average tool wear: **{df['Tool wear'].mean():.2f}**"
+    f"**Overall Failure Rate:** "
+    f"{original_failure_rate:.2f}%"
 )
 
 st.write(
-    f"Average torque: **{df['Torque'].mean():.2f} Nm**"
+    f"**Average Tool Wear:** "
+    f"{df['Tool wear'].mean():.2f}"
 )
 
 st.write(
-    f"Most frequent failure flag: "
-    f"**{df[['TWF','HDF','PWF','OSF','RNF']].sum().idxmax()}**"
+    f"**Average Torque:** "
+    f"{df['Torque'].mean():.2f} Nm"
+)
+
+most_common_failure = (
+    df[["TWF", "HDF", "PWF", "OSF", "RNF"]]
+    .sum()
+    .idxmax()
+)
+
+st.write(
+    f"**Most Frequent Failure Flag:** "
+    f"{most_common_failure}"
 )
 
 st.info(
-    "This dashboard presents descriptive and exploratory analysis "
-    "of manufacturing data. It does not generate machine learning "
+    "This dashboard performs descriptive and exploratory "
+    "data analysis. It does not generate machine learning "
     "predictions."
 )
 
 st.caption(
-    "Manufacturing Quality Analysis – Predictive Maintenance | "
-    "AI4I 2020 Dataset"
+    "Manufacturing Quality Analysis – Predictive Maintenance"
 )
